@@ -976,6 +976,24 @@
                 "hint": "需要先填写“代理地址”。",
                 "default": false
             },
+            "douyin": {
+                "description": "抖音解析与下载使用代理",
+                "type": "bool",
+                "hint": "需要先填写“代理地址”；仅影响抖音，其他平台不受影响。",
+                "default": false
+            },
+            "bilibili": {
+                "description": "哔哩哔哩解析与下载使用代理（含直播间）",
+                "type": "bool",
+                "hint": "需要先填写“代理地址”；同时覆盖 B站视频、动态与直播间直链。",
+                "default": false
+            },
+            "xiaohongshu": {
+                "description": "小红书解析与下载使用代理",
+                "type": "bool",
+                "hint": "需要先填写“代理地址”；仅影响小红书。",
+                "default": false
+            },
             "github": {
                 "description": "GitHub 代理",
                 "type": "object",

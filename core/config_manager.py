@@ -451,6 +451,10 @@ class ProxyConfig:
     twitter_use_video_proxy: bool = True
     tiktok_use_proxy: bool = False
     pixiv_use_proxy: bool = False
+    # 国内平台：解析请求与媒体下载可单独走代理（境外服务器访问风控场景）
+    douyin_use_proxy: bool = False
+    bilibili_use_proxy: bool = False
+    xiaohongshu_use_proxy: bool = False
 
 
 @dataclass
@@ -1161,6 +1165,21 @@ class ConfigManager:
                 False,
                 "proxy.pixiv",
             ),
+            douyin_use_proxy=self._parse_bool(
+                proxy_raw.get("douyin", False),
+                False,
+                "proxy.douyin",
+            ),
+            bilibili_use_proxy=self._parse_bool(
+                proxy_raw.get("bilibili", False),
+                False,
+                "proxy.bilibili",
+            ),
+            xiaohongshu_use_proxy=self._parse_bool(
+                proxy_raw.get("xiaohongshu", False),
+                False,
+                "proxy.xiaohongshu",
+            ),
         )
 
         # --- admin ---
@@ -1399,6 +1418,27 @@ class ConfigManager:
             )
 
         return parsers
+
+    @property
+    def domestic_proxy_address(self) -> Optional[str]:
+        """国内平台专用代理地址；为空表示不启用代理分流。"""
+        return (self.proxy.address or "").strip() or None
+
+    @property
+    def domestic_proxy_platforms(self) -> set:
+        """需要走代理的国内平台解析器名集合。
+
+        ``live`` 是 B站直播解析器的内部名称，必须与 ``bilibili`` 一同启用，
+        否则直播间直链与 b23 直播短链会与普通 B站视频行为不一致。
+        """
+        platforms = set()
+        if self.proxy.douyin_use_proxy:
+            platforms.add("douyin")
+        if self.proxy.bilibili_use_proxy:
+            platforms.update({"bilibili", "live"})
+        if self.proxy.xiaohongshu_use_proxy:
+            platforms.add("xiaohongshu")
+        return platforms
 
     # ── 静态辅助 ────────────────────────────────────────
 

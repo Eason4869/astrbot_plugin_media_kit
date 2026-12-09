@@ -1,7 +1,7 @@
 """解析管理器，维护解析器列表并按链接匹配。"""
 
 import asyncio
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Iterable
 
 import aiohttp
 
@@ -12,13 +12,70 @@ from .router import LinkRouter
 from .utils import SkipParse
 
 
+class _ProxySession:
+    """代理会话包装：为指定平台的解析请求统一附加 ``proxy`` 参数。
+
+    只包装请求方法，其余属性（``closed``、``cookie_jar``、``headers`` 等）
+    全部透传给真实会话，解析器无需感知包装层。
+    """
+
+    _REQUEST_METHODS = frozenset(
+        {"get", "post", "put", "patch", "delete", "head", "options", "request"}
+    )
+
+    def __init__(self, session: aiohttp.ClientSession, proxy: str):
+        self._session = session
+        self._proxy = proxy
+
+    def __getattr__(self, name: str):
+        target = getattr(self._session, name)
+        if name not in self._REQUEST_METHODS:
+            return target
+
+        def _request_with_proxy(*args, **kwargs):
+            if not kwargs.get("proxy"):
+                kwargs["proxy"] = self._proxy
+            return target(*args, **kwargs)
+
+        return _request_with_proxy
+
+    def __repr__(self) -> str:
+        return f"<ProxySession proxy={self._proxy!r}>"
+
+
 class ParserManager:
     """解析器管理器，按链接选择并调用具体平台解析器。"""
 
-    def __init__(self, parsers: List[BaseVideoParser]):
-        """初始化解析器管理器；空列表表示插件处于安全停用状态。"""
+    def __init__(
+        self,
+        parsers: List[BaseVideoParser],
+        domestic_proxy: Optional[str] = None,
+        domestic_proxy_platforms: Optional[Iterable[str]] = None,
+    ):
+        """初始化解析器管理器；空列表表示插件处于安全停用状态。
+
+        Args:
+            parsers: 解析器实例列表。
+            domestic_proxy: 国内平台专用代理地址；为空表示不启用代理分流。
+            domestic_proxy_platforms: 需要走该代理的解析器名集合，例如
+                ``douyin``/``bilibili``/``live``/``xiaohongshu``。
+        """
         self.parsers = list(parsers or [])
         self.link_router = LinkRouter(self.parsers)
+        self.domestic_proxy = (domestic_proxy or "").strip() or None
+        self.domestic_proxy_platforms = {
+            str(name) for name in (domestic_proxy_platforms or ())
+        }
+
+    def _session_for(
+        self, parser: BaseVideoParser, session: aiohttp.ClientSession
+    ) -> aiohttp.ClientSession:
+        """按解析器归属选择会话：国内平台包一层代理，其余保持直连。"""
+        if not self.domestic_proxy:
+            return session
+        if getattr(parser, "name", "") in self.domestic_proxy_platforms:
+            return _ProxySession(session, self.domestic_proxy)
+        return session
 
     @staticmethod
     def _resolve_platform_name(
@@ -34,6 +91,7 @@ class ParserManager:
         """补齐解析结果的统一字段。"""
         platform = self._resolve_platform_name(parser, metadata)
         metadata["platform"] = platform
+        self._apply_domestic_proxy(parser, metadata)
         metadata.setdefault("parser_name", parser.name)
         metadata.setdefault("source_url", url)
         metadata.setdefault("video_urls", [])
@@ -41,6 +99,26 @@ class ParserManager:
         metadata.setdefault("image_headers", {})
         metadata.setdefault("video_headers", {})
         return metadata
+
+    def _apply_domestic_proxy(
+        self, parser: BaseVideoParser, metadata: Dict[str, Any]
+    ) -> None:
+        """为国内平台解析结果标记下载代理，供 DownloadManager 分流。
+
+        ``DownloadManager`` 依据 ``use_image_proxy`` / ``use_video_proxy``
+        与 ``proxy_url`` 决定单个媒体请求是否走代理，因此这里只需补字段。
+        """
+        if not self.domestic_proxy:
+            return
+        names = {
+            str(getattr(parser, "name", "") or ""),
+            str(metadata.get("platform") or ""),
+        }
+        if not (names & self.domestic_proxy_platforms):
+            return
+        metadata["proxy_url"] = self.domestic_proxy
+        metadata["use_image_proxy"] = True
+        metadata["use_video_proxy"] = True
 
     @classmethod
     def _error_metadata(
@@ -95,10 +173,11 @@ class ParserManager:
         while parser is not None:
             tried.add(id(parser))
             try:
+                routed_session = self._session_for(parser, session)
                 if detail and getattr(parser, "supports_detail", False):
-                    result = await parser.parse_detail(session, url)
+                    result = await parser.parse_detail(routed_session, url)
                 else:
-                    result = await parser.parse(session, url)
+                    result = await parser.parse(routed_session, url)
                 return parser, result
             except SkipParse as skip:
                 logger.debug(

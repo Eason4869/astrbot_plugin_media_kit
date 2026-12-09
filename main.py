@@ -71,7 +71,13 @@ class VideoParserPlugin(Star):
         cfg = self.config_manager
 
         parsers = cfg.create_parsers()
-        self.parser_manager = ParserManager(parsers)
+        # 抖音 / B站（含直播）/ 小红书 可单独走插件代理，
+        # 其余平台与 AstrBot 全局网络保持原有直连行为。
+        self.parser_manager = ParserManager(
+            parsers,
+            domestic_proxy=cfg.domestic_proxy_address,
+            domestic_proxy_platforms=cfg.domestic_proxy_platforms,
+        )
         self.bilibili_parser = cfg.bilibili_parser
         self.metadata_translator = MetadataTranslator(
             cfg.translation,
